@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C++ Playground (client-side)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:#161a1f; color:#e6e6e6;
+         height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:12px; padding:8px 12px; background:#1d232b; }
+  header h1 { font-size:15px; margin:0 auto 0 0; font-weight:600; }
+  #status { font-size:12px; color:#9ab; }
+  #progress { width:120px; height:6px; background:#2c343f; border-radius:3px; overflow:hidden; display:none; }
+  #progress > div { height:100%; width:0; background:#4c9aff; }
+  button.run { background:#2f7b3f; border:0; color:#fff; padding:6px 18px; border-radius:6px; cursor:pointer; font-weight:600; }
+  button.run:disabled { opacity:.45; cursor:default; }
+  #tabs { display:flex; gap:2px; background:#1d232b; padding:4px 8px 0; overflow-x:auto; }
+  .tab { padding:5px 10px; border-radius:6px 6px 0 0; background:#161a1f; color:#9ab; cursor:pointer;
+         white-space:nowrap; display:flex; gap:6px; align-items:center; user-select:none; }
+  .tab.active { background:#222a33; color:#fff; }
+  .tab .x { color:#778; } .tab .x:hover { color:#f66; }
+  #add-tab { background:none; border:0; color:#9ab; cursor:pointer; padding:5px 8px; font-size:16px; }
+  #editor { flex:1.15; min-height:0; }
+  textarea { width:100%; height:100%; background:#222a33; color:#e6e6e6; border:0; padding:10px; resize:none;
+             font:13px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  #bottom { flex:1; display:flex; flex-direction:column; background:#1a1f25; min-height:0; }
+  #bottom-tools { display:flex; align-items:center; gap:12px; padding:6px 10px; background:#1d232b; }
+  .toggle { display:flex; border:1px solid #334; border-radius:6px; overflow:hidden; }
+  .toggle button { background:none; border:0; color:#9ab; padding:4px 12px; cursor:pointer; }
+  .toggle button.active { background:#33507a; color:#fff; }
+  #mode-hint { font-size:11px; color:#7d8b99; }
+  #stdin-wrap, #term-wrap { flex:1; display:flex; flex-direction:column; padding:6px 10px; min-height:0; }
+  label.small { font-size:11px; color:#8aa; margin:0 0 4px; }
+  #term, #out { flex:1; overflow:auto; background:#101418; padding:8px;
+                font:13px/1.45 ui-monospace, Consolas, monospace; white-space:pre-wrap; word-break:break-word; }
+  #term-line { display:flex; gap:6px; background:#101418; padding:4px 8px; border-top:1px solid #223; }
+  #term-line span { color:#7d8b99; }
+  #term-line input { flex:1; background:none; border:0; color:#e6e6e6; font:inherit; outline:none; }
+  .hidden { display:none !important; }
+  #out { flex:1; border-top:1px solid #223; }
+  .err { color:#ff7b72; }
+  .dim { color:#7d8b99; }
+</style>
+</head>
+<body>
+<header>
+  <h1>C++ Playground</h1>
+  <div id="progress"><div></div></div>
+  <span id="status">starting…</span>
+  <button class="run" id="run">Run</button>
+</header>
+
+<div id="tabs"></div>
+<div id="editor"><textarea id="code" spellcheck="false"></textarea></div>
+
+<div id="bottom">
+  <div id="bottom-tools">
+    <div class="toggle">
+      <button id="mode-batch" class="active">Input only</button>
+      <button id="mode-int">Interactive</button>
+    </div>
+    <span id="mode-hint"></span>
+  </div>
+
+  <!-- batch mode: whole stdin fed at once -->
+  <div id="stdin-wrap">
+    <label class="small">stdin — fed to the program at once, then EOF</label>
+    <textarea id="stdin" spellcheck="false"></textarea>
+  </div>
+
+  <!-- interactive mode: type lines, they are collected as stdin -->
+  <div id="term-wrap" class="hidden">
+    <div id="term"></div>
+    <div id="term-line"><span>&gt;</span><input id="term-input" autocomplete="off" spellcheck="false"
+      placeholder="type a line, Enter to collect it"></div>
+  </div>
+
+  <label class="small" style="padding:0 10px">output</label>
+  <div id="out"></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
