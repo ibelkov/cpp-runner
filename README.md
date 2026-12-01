@@ -15,31 +15,46 @@ download (progress is shown in the header). Later runs are fast.
 ## What works now
 
 - Multiple files as tabs; the active file is what gets compiled. Add with `+`,
-  close with the `×` on the tab, rename via a new file + copy (v1 keeps it simple).
-- Everything autosaves to `localStorage` (debounced ~400 ms, flushed when the
-  tab is hidden). Schema is versioned: `{ version, files: [{name, content}], active, mode }`.
+  close with the `×` on the tab. Everything autosaves to `localStorage`
+  (debounced ~400 ms, flushed when the tab is hidden; versioned schema).
 - **Input only**: the stdin textarea is handed to the program once, then EOF —
   the classic competitive-programming flow.
-- **Interactive**: type lines in the terminal pane (`Enter` collects a line,
-  they are echoed); `Run` sends all collected lines as stdin followed by EOF.
-  This is a batch engine with a terminal UX — see the roadmap below.
-- Diagnostics: compiler/linker errors are shown red; successful runs show
-  `exit code`, compile time and run time.
+- **Interactive**: a live terminal. The program runs as it compiles; whenever
+  it reaches `cin >>` it blocks until you type a line and press Enter. Its
+  output streams into the terminal as it is produced. The `EOF (Ctrl+D)` button
+  closes stdin so programs that read to end-of-input finish.
+- **Stop**: terminates the worker (the only reliable kill for a runaway
+  program) and recreates it warm from the browser cache. Works in both modes.
+- Diagnostics: batch mode shows exact compiler/linker errors; interactive mode
+  reports a compile failure as a message (see limitations) — switch to
+  Input only to see the exact error lines.
 
 ## Current limitations (know before relying on it)
 
 - **No exceptions**: `try/catch/throw` fail to compile — a limit of this
-  wasm toolchain build, not of C++. Plan problem-solving code accordingly.
-- **Infinite loops freeze the worker.** A runaway `while(true)` blocks the
-  worker thread; there is no timeout until you reload the page (v1 keeps the
-  toolchain across reloads in cache, so recovery is cheap).
+  wasm toolchain build, not of C++.
 - **No filesystem, no sockets, no real threads.** `<thread>` compiles but
   `hardware_concurrency() == 0`.
 - First compile of an `<iostream>`-heavy program takes ~3–8 s; warm recompiles
   ~0.1–3.5 s depending on header weight. `<ranges>/<span>` are the slow ones.
+- **Interactive diagnostics are less detailed**: the low-level compile path
+  reports failure as an error message; exact `file:line:col` diagnostics come
+  from the batch path. A later step is to capture the runtime's stdout during
+  compile and route it to the same red pane.
 - `localStorage` is capped (~5 MB/origin) — plenty for sources; move to
   IndexedDB before you ever store more.
-- Memory: budget a few hundred MB with the toolchain resident.
+
+## The one seam to check
+
+`worker.js` drives the low-level toolchain (`toolchain.runtime.compileArtifact`
+→ `toolchain.execute(artifact, {args, stdin, stdout, stderr})`) with `stdin` as
+an **async callback** — that is what makes the program block on `cin >>` while
+you type. The shapes are taken from the demo's README; if the first interactive
+run throws with an option/shape error, open the console: the worker logs the
+real API surface at init (`api-probe`), and the option names live in one place,
+`interactiveOptions()` in worker.js. Fallback plan (same call sites, one diff):
+SharedArrayBuffer + `Atomics.wait`, which additionally requires COOP/COEP
+response headers on the static host.
 
 ## Self-hosting the toolchain (recommended before real use)
 
@@ -53,22 +68,10 @@ This writes `runtime-manifest.v1.json`, `bin/{memfs,clang,lld}.wasm.gz`,
 
     const BASE_URL = '/clang/';
 
-## Roadmap: true mid-run interactivity
-
-The engine change is contained in `worker.js` (see the TODO block there):
-switch to the low-level `@live-codes/clang-wasm/toolchain` entry point, run the
-artifact in the worker, and block its stdin on `Atomics.wait` against a
-`SharedArrayBuffer` fed line-by-line from the page. Requirements: COOP/COEP
-response headers (a one-line config on Netlify/Cloudflare Pages; plain GitHub
-Pages does not support them), and verify the exact `execute()` option names
-against the package's demo worker. After that the UI already speaks the right
-protocol: `stdin-line` / `stdin-eof` events can be added without touching
-`index.html`.
-
 ## Files
 
 - `index.html` — UI: tabs, editor, mode toggle, stdin/terminal, output.
-- `app.js` — state, persistence, tabs, worker messaging, rendering.
-- `worker.js` — toolchain loading, compile+run, message protocol.
+- `app.js` — state, persistence, tabs, worker messaging, terminal handling.
+- `worker.js` — toolchain loading, batch + interactive pipelines, message protocol.
 - Uses `@live-codes/clang-wasm` (MIT / Apache-2.0-with-LLVM-exception for the
   clang, lld, memfs and sysroot parts). Attributions ship in the package.
