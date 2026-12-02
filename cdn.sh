@@ -7,10 +7,10 @@ DEST=public/clang
 
 # sha256 of each file — recompute once with `sha256sum` after a trusted
 # download, then pin. A changed checksum = supply-chain alarm, deploy stops.
-SHA_clang="REPLACE_WITH_SHA256"
-SHA_lld="REPLACE_WITH_SHA256"
-SHA_memfs="REPLACE_WITH_SHA256"
-SHA_sysroot="REPLACE_WITH_SHA256"
+SHA_clang="b1174438d9a67b7ff11e623541b9a0572c024a9e798084b9b021dd9da2da0874  clang.wasm.gz"
+SHA_lld="f842a9b5df3c6d326f0260bfd313c11c2e22bc8b8ae0387deede9a4af55779cd  lld.wasm.gz"
+SHA_memfs="cbca9e27ceafbca840603a39fc71e4f83bfb085237c8eab84fd0401ac76806c7  memfs.wasm.gz"
+SHA_sysroot="195e8083bace1baf86014f134a210db354cd77825988eaac7d262161cf496c4f  sysroot.tar.gz"
 
 mkdir -p "$DEST/bin" "$DEST/js"
 
