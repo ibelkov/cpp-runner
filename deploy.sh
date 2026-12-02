@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
+[ -f public/clang/runtime-manifest.v1.json ] || ./cdn.sh
 DEST=/var/www/cpp-playground
 SRC=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$DEST"
