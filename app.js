@@ -1,41 +1,111 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Client-side C++ playground. v4
-// worker.js and serve.json are unchanged from v3.
-// Changes: CodeMirror 5 editor (highlight, Tab/Shift-Tab, Ctrl-/, bracket
-// auto-close, as-you-type completion), light/dark/auto theme, fixed terminal
-// line handling (no phantom blank lines, echo merges into the prompt line),
-// mobile stacked layout.
+// Client-side C++ playground. v5
+// worker.js and serve.json are unchanged from v3/v4.
+// Changes in v5: single-owner tabs (sessionStorage tab id + localStorage owner
+// key, non-owner reloads on focus), save()/flush gated by ownership.
+// Requires: CodeMirror 5 (vendored), theme/material-darker.min.css vendored
+// alongside the other CodeMirror css (for the dark editor theme).
 // ---------------------------------------------------------------------------
 
 const LS_KEY = 'cpp-playground-v1';
+// ------------------------------ defaults ------------------------------------
 
 const DEFAULT_MAIN = [
-  '#include <iostream>',
+  '#include <bits/stdc++.h>',
+  'using namespace std;',
+  '',
+  '// batch mode: press Run, no input needed',
   '',
   'int main() {',
-  '    std::string name;',
-  '    int n;',
+  '    vector<int> v{42, 7, 13, 99, 1, 56, 23};',
   '',
-  '    std::cout << "name: ";',
-  '    std::cin >> name;',
-  '    std::cout << "how many times: ";',
-  '    std::cin >> n;',
+  '    sort(v.begin(), v.end());',
   '',
-  '    for (int i = 0; i < n; ++i) std::cout << "hello, " << name << "\\n";',
+  '    for (int x : v) {',
+  '        cout << x << \' \';',
+  '    }',
+  '    cout << "\\n";',
+  '',
+  '    cout << "sum = " << accumulate(v.begin(), v.end(), 0) << "\\n";',
+  '    return 0;',
   '}',
 ].join('\n');
 
-// ------------------------------- state --------------------------------------
+const DEFAULT_GUESS = [
+  '#include <bits/stdc++.h>',
+  'using namespace std;',
+  '',
+  '// interactive example: switch the mode toggle to "int" before running.',
+  '// Type a number and press Enter; Ctrl+D sends EOF.',
+  '',
+  'int main() {',
+  '    srand(time(nullptr));',
+  '    int secret = rand() % 10 + 1;',
+  '    int tries = 0;',
+  '',
+  '    cout << "guess the number between 1 and 10\\n";',
+  '',
+  '    while (true) {',
+  '        cout << "> " << flush;',
+  '        int guess;',
+  '        cin >> guess;',
+  '        if (!cin) {',
+  '            break; // EOF — quit',
+  '        }',
+  '        tries++;',
+  '        if (guess < secret) {',
+  '            cout << "higher\\n";',
+  '        } else if (guess > secret) {',
+  '            cout << "lower\\n";',
+  '        } else {',
+  '            cout << "got it in " << tries << " tries!\\n";',
+  '            return 0;',
+  '        }',
+  '    }',
+  '',
+  '    cout << "bye\\n";',
+  '    return 0;',
+  '}',
+].join('\n');
+
+const DEFAULTS = [
+  { name: 'main.cpp',  content: DEFAULT_MAIN  },
+  { name: 'guess.cpp', content: DEFAULT_GUESS },
+];
 
 let state = null;
 try { state = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch {}
 if (!state || !Array.isArray(state.files) || !state.files.length) {
-  state = { files: [{ name: 'main.cpp', content: DEFAULT_MAIN }], active: 'main.cpp', mode: 'batch' };
+  state = {
+    files: DEFAULTS.map(f => ({ name: f.name, content: f.content })),
+    active: 'main.cpp',
+    mode: 'batch',
+  };
 }
+
 if (!state.files.some(f => f.name === state.active)) state.active = state.files[0].name;
 if (state.theme !== 'light' && state.theme !== 'dark') state.theme = 'auto';
+
+// --------------------------- restore examples -------------------------------
+
+// Defaults live in the code (DEFAULTS), so they can always be brought back:
+// missing -> added silently, identical -> left alone, edited -> ask first.
+function restoreExamples() {
+  for (const d of DEFAULTS) {
+    const existing = state.files.find(f => f.name === d.name);
+    if (existing) {
+      if (existing.content === d.content) continue; // untouched, nothing to do
+      if (!confirm(`"${d.name}" was edited. Overwrite it with the example?`)) continue;
+      existing.content = d.content;
+    } else {
+      state.files.push({ name: d.name, content: d.content });
+    }
+  }
+  if (!state.files.some(f => f.name === state.active)) state.active = 'main.cpp';
+  save(); renderTabs(); syncEditor();
+}
 
 // ------------------------------- elements -----------------------------------
 
@@ -49,21 +119,67 @@ const outWrap = $('out-wrap'), outEl = $('out'), modeHint = $('mode-hint');
 
 const enc = new TextEncoder();
 
+$('examples-btn').onclick = restoreExamples;
+
+// ----------------------------- tab ownership --------------------------------
+
+// Exactly one tab owns the persisted state at a time. Ownership lives in
+// localStorage; the tab id lives in sessionStorage (unique per tab, survives
+// reload). A non-owner tab that gains focus reloads: first it re-reads the
+// state (already done at startup below), then claims ownership — so the
+// reload always lands on the freshest state and the loop cannot run forever.
+
+const TAB_ID_KEY = 'cpp-playground:tab-id';
+const OWNER_KEY = 'cpp-playground:owner';
+
+let myTabId = null;
+try { myTabId = sessionStorage.getItem(TAB_ID_KEY); } catch {}
+if (!myTabId) {
+  myTabId = (crypto.randomUUID ? crypto.randomUUID()
+    : crypto.getRandomValues(new Uint8Array(16)).reduce((s, b) => s + b.toString(16).padStart(2, '0'), ''));
+  try { sessionStorage.setItem(TAB_ID_KEY, myTabId); } catch {}
+}
+
+function iOwn() {
+  try { return localStorage.getItem(OWNER_KEY) === myTabId; } catch { return true; }
+}
+
+function claim() {
+  try { localStorage.setItem(OWNER_KEY, myTabId); } catch {}
+}
+
+// state has just been loaded from LS_KEY above — this tab becomes the owner
+claim();
+
+window.addEventListener('focus', () => {
+  if (!iOwn()) location.reload();
+});
+
 // ------------------------------ persistence ---------------------------------
 
 let saveTimer = null;
 function save() {
+  if (!iOwn()) return; // only the owner may persist state
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
     catch (e) { setStatus('storage error: ' + e.message); }
   }, 400);
 }
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    if (!iOwn()) return; // a stale non-owner must not overwrite the owner's save
     clearTimeout(saveTimer);
     try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch {}
   }
+});
+
+// last-chance flush on unload (the debounced save() may not have fired)
+window.addEventListener('beforeunload', () => {
+  if (!iOwn()) return;
+  clearTimeout(saveTimer);
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch {}
 });
 
 // ----------------------------- CodeMirror editor -----------------------------
@@ -155,6 +271,9 @@ function closeFile(name) {
 
 // -------------------------------- theme -------------------------------------
 
+// NOTE: 'material-darker' is a CSS theme — theme/material-darker.min.css must
+// be vendored next to the rest of CodeMirror, otherwise the class is applied
+// with no rules behind it (light colors under a dark UI shell).
 const THEMES = ['auto', 'light', 'dark'];
 function applyTheme() {
   const effective = state.theme === 'auto'
@@ -164,9 +283,14 @@ function applyTheme() {
   cm.setOption('theme', effective === 'dark' ? 'material-darker' : 'default');
   $('theme-btn').textContent = 'theme: ' + state.theme;
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (state.theme === 'auto') applyTheme();
-});
+
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+if (darkMq.addEventListener) {
+  darkMq.addEventListener('change', () => { if (state.theme === 'auto') applyTheme(); });
+} else if (darkMq.addListener) { // older Safari
+  darkMq.addListener(() => { if (state.theme === 'auto') applyTheme(); });
+}
+
 $('theme-btn').onclick = () => {
   state.theme = THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length];
   save(); applyTheme();
@@ -307,7 +431,6 @@ function setProgress(v) {
 // -------------------------------- worker ------------------------------------
 
 let worker = new Worker('worker.js');
-let runId = 0;
 let running = false;
 
 function wireWorker(w) {
@@ -403,7 +526,6 @@ runBtn.onclick = () => {
     }
   }
 
-  const id = ++runId;
   running = true;
   stopBtn.disabled = false;
   termFlow.innerHTML = '';
@@ -412,7 +534,7 @@ runBtn.onclick = () => {
   resetSession();
   if (int) sab = new SharedArrayBuffer(64 * 1024);
   setStatus('compiling…');
-  worker.postMessage({ type: int ? 'run-int' : 'run', id, code: f.content, stdin: stdinEl.value, sab });
+  worker.postMessage({ type: int ? 'run-int' : 'run', code: f.content, stdin: stdinEl.value, sab });
 };
 
 stopBtn.onclick = () => {
