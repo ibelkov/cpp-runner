@@ -1,0 +1,23 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# 
+public/clang/
+
+# In case someone runs npm install locally (we use npx one-offs)
+node_modules/
+package-lock.json
+
+# Never keep secrets here — deploy has none, but a habit worth fixing now
+*.pem
+*.key
+.env

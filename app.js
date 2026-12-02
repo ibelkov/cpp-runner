@@ -1,13 +1,13 @@
 'use strict';
 
-// Client-side C++ playground.
-// All logic runs in the browser: compile + execute happen in worker.js with a
-// WebAssembly clang. Files are persisted to localStorage on every change.
-//
-// v3 interactive stdin: the page owns a SharedArrayBuffer and answers the
-// worker's stdin-request by writing the typed line into it and waking the
-// worker with Atomics.notify (the worker is parked in Atomics.wait inside the
-// synchronous wasm execution). Protocol layout is documented in worker.js.
+// ---------------------------------------------------------------------------
+// Client-side C++ playground. v4
+// worker.js and serve.json are unchanged from v3.
+// Changes: CodeMirror 5 editor (highlight, Tab/Shift-Tab, Ctrl-/, bracket
+// auto-close, as-you-type completion), light/dark/auto theme, fixed terminal
+// line handling (no phantom blank lines, echo merges into the prompt line),
+// mobile stacked layout.
+// ---------------------------------------------------------------------------
 
 const LS_KEY = 'cpp-playground-v1';
 
@@ -35,11 +35,12 @@ if (!state || !Array.isArray(state.files) || !state.files.length) {
   state = { files: [{ name: 'main.cpp', content: DEFAULT_MAIN }], active: 'main.cpp', mode: 'batch' };
 }
 if (!state.files.some(f => f.name === state.active)) state.active = state.files[0].name;
+if (state.theme !== 'light' && state.theme !== 'dark') state.theme = 'auto';
 
 // ------------------------------- elements -----------------------------------
 
 const $ = (id) => document.getElementById(id);
-const tabsEl = $('tabs'), codeEl = $('code'), statusEl = $('status'), runBtn = $('run'), stopBtn = $('stop');
+const tabsEl = $('tabs'), statusEl = $('status'), runBtn = $('run'), stopBtn = $('stop');
 const progressEl = $('progress'), progressFill = progressEl.firstElementChild;
 const stdinWrap = $('stdin-wrap'), stdinEl = $('stdin');
 const termWrap = $('term-wrap'), termEl = $('term'), termFlow = $('term-flow'), termInput = $('term-input');
@@ -62,6 +63,41 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     clearTimeout(saveTimer);
     try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch {}
+  }
+});
+
+// ----------------------------- CodeMirror editor -----------------------------
+
+const cm = CodeMirror($('code-cm'), {
+  value: '',
+  mode: 'text/x-c++src',
+  lineNumbers: true,
+  indentUnit: 4,
+  tabSize: 4,
+  matchBrackets: true,
+  autoCloseBrackets: true,
+  hintOptions: { hint: CodeMirror.hint.anyword, completeSingle: false },
+  extraKeys: {
+    Tab: (ed) => ed.somethingSelected() ? ed.indentSelection('add') : ed.replaceSelection('    '),
+    'Shift-Tab': (ed) => ed.indentSelection('subtract'),
+    'Ctrl-/': (ed) => ed.toggleComment(),
+    'Cmd-/': (ed) => ed.toggleComment(),
+    'Ctrl-Space': 'autocomplete',
+  },
+});
+
+cm.on('change', () => {
+  const f = activeFile();
+  if (!f) return;
+  f.content = cm.getValue();
+  save();
+});
+
+// identifier completion as you type (delete this block to make it Ctrl+Space only)
+cm.on('inputRead', (ed, change) => {
+  const t = (change.text || []).join('');
+  if (/^[A-Za-z_][A-Za-z0-9_]{2,}$/.test(t)) {
+    ed.showHint({ hint: CodeMirror.hint.anyword, completeSingle: false });
   }
 });
 
@@ -91,22 +127,8 @@ function renderTabs() {
 
 function syncEditor() {
   const f = activeFile();
-  codeEl.value = f ? f.content : '';
+  cm.setValue(f ? f.content : '');
 }
-
-codeEl.addEventListener('input', () => {
-  const f = activeFile();
-  if (!f) return;
-  f.content = codeEl.value;
-  save();
-});
-
-codeEl.addEventListener('keydown', (e) => {
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    codeEl.setRangeText('    ', codeEl.selectionStart, codeEl.selectionEnd, 'end');
-  }
-});
 
 function addFile() {
   let name = null;
@@ -124,12 +146,31 @@ function addFile() {
 }
 
 function closeFile(name) {
-  if (state.files.length === 1) return; // keep at least one file
+  if (state.files.length === 1) return;
   if (!confirm(`Close "${name}"? Its content will be deleted.`)) return;
   state.files = state.files.filter(f => f.name !== name);
   if (state.active === name) state.active = state.files[0].name;
   save(); renderTabs(); syncEditor();
 }
+
+// -------------------------------- theme -------------------------------------
+
+const THEMES = ['auto', 'light', 'dark'];
+function applyTheme() {
+  const effective = state.theme === 'auto'
+    ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : state.theme;
+  document.documentElement.dataset.theme = effective;
+  cm.setOption('theme', effective === 'dark' ? 'material-darker' : 'default');
+  $('theme-btn').textContent = 'theme: ' + state.theme;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (state.theme === 'auto') applyTheme();
+});
+$('theme-btn').onclick = () => {
+  state.theme = THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length];
+  save(); applyTheme();
+};
 
 // ----------------------------- mode toggle ----------------------------------
 
@@ -150,14 +191,18 @@ function syncModeUI() {
     : 'the whole stdin box is fed to the program at once, then EOF';
 }
 
-// ------------------------ interactive terminal ------------------------------
+// ------------------------ interactive terminal -------------------------------
 
-// Lines typed before the program asks are queued and delivered in order.
+// Line-accurate output: chunks are split on '\n', the last partial chunk stays
+// in a "current line" div, so a chunk ending in '\n' no longer produces a
+// phantom blank line. Echo is appended into the current (prompt) line, like a
+// real console.
 let pendingLines = [];
 let awaitingStdin = false;
 let eofQueued = false;
 let eofSent = false;
 let sab = null;
+let curNode = null; // { div, t } — the line still being written
 
 const SAB_HDR = 16; // must match worker.js
 
@@ -169,13 +214,48 @@ function resetSession() {
   sab = null;
 }
 
+function ensureCur() {
+  if (!curNode) {
+    const div = document.createElement('div');
+    curNode = { div, t: document.createTextNode('') };
+    div.append(curNode.t);
+    termFlow.append(div);
+  }
+}
+
+function endLine() { curNode = null; }
+
+function appendTerm(text) {
+  const parts = String(text).split('\n');
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) endLine();
+    if (parts[i]) { ensureCur(); curNode.t.data += parts[i]; }
+  }
+  termEl.scrollTop = termEl.scrollHeight;
+}
+
+function echoLine(line) {
+  if (curNode) {
+    const p = document.createElement('span');
+    p.className = 'dim'; p.textContent = ' > ' + line;
+    curNode.div.append(p);
+  } else {
+    ensureCur();
+    const p = document.createElement('span');
+    p.className = 'dim'; p.textContent = '> ' + line;
+    curNode.div.append(p);
+  }
+  endLine();
+  termEl.scrollTop = termEl.scrollHeight;
+}
+
 function sendLine(line) {
   const bytes = enc.encode(line + '\n');
   const cap = sab.byteLength - SAB_HDR;
   const n = Math.min(bytes.length, cap);
   new Uint8Array(sab, SAB_HDR).set(bytes.subarray(0, n));
-  new Int32Array(sab, 4, 1)[0] = n; // length first…
-  Atomics.store(new Int32Array(sab, 0, 1), 0, 1); // …then the flag that wakes the worker
+  new Int32Array(sab, 4, 1)[0] = n;                  // length first…
+  Atomics.store(new Int32Array(sab, 0, 1), 0, 1);    // …then the wake flag
   Atomics.notify(new Int32Array(sab, 0, 1), 0);
 }
 
@@ -202,7 +282,7 @@ termInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   const line = termInput.value;
   termInput.value = '';
-  if (eofSent) return; // stdin is closed; the program cannot read anymore
+  if (eofSent) return;
   pendingLines.push(line);
   echoLine(line);
   deliver();
@@ -214,24 +294,6 @@ eofBtn.onclick = () => {
   echoLine('<EOF>');
   deliver();
 };
-
-function echoLine(line) {
-  const div = document.createElement('div');
-  const p = document.createElement('span');
-  p.className = 'dim'; p.textContent = '> ';
-  const t = document.createElement('span');
-  t.textContent = line;
-  div.append(p, t);
-  termFlow.append(div);
-  termEl.scrollTop = termEl.scrollHeight;
-}
-
-function appendTerm(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  termFlow.append(div);
-  termEl.scrollTop = termEl.scrollHeight;
-}
 
 // ------------------------------ status / ui ---------------------------------
 
@@ -330,14 +392,22 @@ runBtn.onclick = () => {
   const f = activeFile();
   if (!f || !f.content.trim()) { setStatus('the file is empty'); return; }
   const int = state.mode === 'int';
-  if (int && (typeof SharedArrayBuffer === 'undefined' || !self.crossOriginIsolated)) {
-    setStatus('interactive mode needs COOP/COEP headers — serve the page with the provided serve.json via `npx serve .`');
-    return;
+  if (int) {
+    if (typeof SharedArrayBuffer === 'undefined') {
+      setStatus('interactive needs a secure context (https:// or localhost) — plain http from a LAN IP disables SharedArrayBuffer');
+      return;
+    }
+    if (!self.crossOriginIsolated) {
+      setStatus('interactive needs COOP/COEP headers — on Safari COEP must be require-corp');
+      return;
+    }
   }
+
   const id = ++runId;
   running = true;
   stopBtn.disabled = false;
   termFlow.innerHTML = '';
+  curNode = null;
   outEl.textContent = '';
   resetSession();
   if (int) sab = new SharedArrayBuffer(64 * 1024);
@@ -347,10 +417,19 @@ runBtn.onclick = () => {
 
 stopBtn.onclick = () => {
   if (!running) return;
-  worker.terminate(); // the only reliable kill, even while parked in Atomics.wait
+  worker.terminate();
   worker = new Worker('worker.js');
   wireWorker(worker);
-  worker.postMessage({ type: 'warm' });
+  // warm the toolchain only after the page has painted, so the editor and
+  // saved files appear immediately even on a slow connection
+  const warm = () => {
+    (window.requestIdleCallback || ((cb) => setTimeout(cb, 200)))(() => {
+      worker.postMessage({ type: 'warm' });
+    });
+  };
+  if (document.readyState === 'complete') warm();
+  else window.addEventListener('load', warm, { once: true });
+
   running = false;
   stopBtn.disabled = true;
   resetSession();
@@ -362,3 +441,4 @@ stopBtn.onclick = () => {
 renderTabs();
 syncEditor();
 syncModeUI();
+applyTheme();

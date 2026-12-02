@@ -7,10 +7,40 @@ Files live in `localStorage`; nothing leaves the machine.
 
 ## Quick start
 
+  local:
+    BASE_URL='/public/clang/'
+    npx --package @live-codes/clang-wasm clang-wasm-copy-assets public/clang
+
     npx serve .        # or: python -m http.server 3000
 
 Open http://localhost:3000 — the first Run triggers a one-time ~30 MB toolchain
 download (progress is shown in the header). Later runs are fast.
+
+## Deploy
+
+```
+git clone <repo> ~/apps/cpp-playground
+cd ~/apps/cpp-playground && ./deploy.sh
+ln -s /var/www/cpp-playground /srv/www/example.com/run
+```
+
+Проверка синтаксиса и перезапуск:
+
+`nginx -t && systemctl reload nginx.`
+
+4. Чек-лист проверки
+
+```bash
+
+curl -sI https://example.com/run/ | grep -Ei 'HTTP|cross-origin|cache-control'
+# → 200, COOP same-origin, COEP require-corp, no-cache
+
+curl -sI https://example.com/run/public/clang/bin/clang.wasm.gz | grep -Ei 'HTTP|cache-control|content-encoding|cross-origin'
+# → 200, immutable, БЕЗ Content-Encoding (иначеloader получает распакованное дважды), изоляция
+
+curl -sI https://example.com/run/worker.js | grep -Ei 'HTTP|cross-origin|cache-control'
+# → 200, изоляция, no-cache
+```
 
 ## What works now
 

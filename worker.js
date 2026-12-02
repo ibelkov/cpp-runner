@@ -27,11 +27,13 @@
 //   Int32[1] = byte length of the payload
 //   bytes from offset 16: UTF-8 payload (the line + '\n')
 
-const TOOLCHAIN_URL = 'https://unpkg.com/@live-codes/clang-wasm@0.2.0/dist/clang-wasm-toolchain.global.js';
-const IIFE_URL = 'https://unpkg.com/@live-codes/clang-wasm@0.2.0/dist/clang-wasm.global.js';
-const BASE_URL = 'https://seorii.page/wasm-idle/clang/'; // demo host; replace with /clang/ when self-hosting
+// const TOOLCHAIN_URL = 'https://unpkg.com/@live-codes/clang-wasm@0.2.0/dist/clang-wasm-toolchain.global.js';
+// const IIFE_URL = 'https://unpkg.com/@live-codes/clang-wasm@0.2.0/dist/clang-wasm.global.js';
 
-importScripts(TOOLCHAIN_URL, IIFE_URL);
+// importScripts(TOOLCHAIN_URL, IIFE_URL);
+// const BASE_URL = 'https://seorii.page/wasm-idle/clang/'; // demo host; replace with /clang/ when self-hosting
+const BASE_URL = 'public/clang/';
+importScripts(`${BASE_URL}clang-wasm-toolchain.global.js`, `${BASE_URL}clang-wasm.global.js`);
 
 const describeKeys = (o) => { try { return Object.keys(o || {}).join(','); } catch { return '?'; } };
 
