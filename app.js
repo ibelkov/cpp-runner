@@ -16,7 +16,7 @@ const DEFAULT_MAIN = [
   '#include <bits/stdc++.h>',
   'using namespace std;',
   '',
-  '// batch mode: press Run, no input needed',
+  '// press Run',
   '',
   'int main() {',
   '    vector<int> v{42, 7, 13, 99, 1, 56, 23};',
@@ -37,7 +37,7 @@ const DEFAULT_GUESS = [
   '#include <bits/stdc++.h>',
   'using namespace std;',
   '',
-  '// interactive example: switch the mode toggle to "int" before running.',
+  '// Choose "Interactive" before running.',
   '// Type a number and press Enter; Ctrl+D sends EOF.',
   '',
   'int main() {',
@@ -310,9 +310,9 @@ function syncModeUI() {
   stdinWrap.classList.toggle('visible', !int);
   termWrap.classList.toggle('visible', int);
   outWrap.classList.toggle('visible', !int);
-  modeHint.textContent = int
-    ? 'the program reads each line as you type it — Enter sends, EOF closes stdin'
-    : 'the whole stdin box is fed to the program at once, then EOF';
+  // modeHint.textContent = int
+  //   ? 'the program reads each line as you type it — Enter sends, EOF closes stdin'
+  //   : 'the whole stdin box is fed to the program at once, then EOF';
 }
 
 // ------------------------ interactive terminal -------------------------------
