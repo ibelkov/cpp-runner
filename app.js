@@ -384,7 +384,8 @@ function sendLine(line) {
 }
 
 function sendEof() {
-  Atomics.store(new Int32Array(sab, 0, 1), 0, 2);
+  new Int32Array(sab, 4, 1)[0] = 0;                  // length 0 — unambiguous EOF marker
+  Atomics.store(new Int32Array(sab, 0, 1), 0, 2);    // …then the wake flag
   Atomics.notify(new Int32Array(sab, 0, 1), 0);
 }
 

@@ -87,25 +87,33 @@ const SAB_HDR = 16;  // header size in bytes (status + length + padding)
 const STDIN_RETURN_STRING = false;
 
 let stdinArgsSeen = false;
+let eofLatched = false; // рядом с run state
+
 function stdinGet(...cbArgs) {
-  // Called synchronously by the runtime each time the program reads stdin.
-  // Parks the worker thread until the page delivers a line or EOF.
   if (!stdinArgsSeen) {
     stdinArgsSeen = true;
-    console.log('[clang-wasm] stdin callback args:', cbArgs.map(String).slice(0, 4)); // worker devtools
+    console.log('[clang-wasm] stdin callback args:', cbArgs.map(String).slice(0, 4));
   }
+  // after the first EOF, never park again — answer EOF immediately,
+  // whatever the runtime decides to call us with
+  if (eofLatched) return null;
+
   const flag = new Int32Array(sab, 0, 1);
   Atomics.store(flag, 0, 0);
   postMessage({ type: 'stdin-request', id: intRun.id });
   while (Atomics.load(flag, 0) === 0) {
-    Atomics.wait(flag, 0, 0); // blocks; 'not-equal' → loop re-checks, race-safe
+    Atomics.wait(flag, 0, 0);
   }
   const st = Atomics.load(flag, 0);
-  if (st === 2) return new Uint8Array(0); // EOF: read() returns 0 bytes
+  if (st === 2) {
+    eofLatched = true;                 // EOF is a one-way door
+    return null;                       // EOF for the runtime — not an empty array!
+  }
   const len = Atomics.load(new Int32Array(sab, 4, 1), 0);
-  const bytes = new Uint8Array(sab, SAB_HDR, len).slice(); // copy out of shared memory
+  const bytes = new Uint8Array(sab, SAB_HDR, len).slice();
   return STDIN_RETURN_STRING ? new TextDecoder().decode(bytes) : bytes;
 }
+
 
 // Compile diagnostics: captureCompilerOutput + compilerDiagnostics are the
 // documented toolchain exports for exact file:line:col messages.
@@ -199,6 +207,7 @@ self.onmessage = async (e) => {
       const res = await compiler.run(msg.code, msg.stdin || '');
       postMessage({ type: 'done', id: msg.id, ...res });
     } else if (msg.type === 'run-int') {
+      eofLatched = false;
       stdinArgsSeen = false;
       await runInteractive(msg);
     }
