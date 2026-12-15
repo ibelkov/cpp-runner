@@ -1,0 +1,57 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # cache key follows cdn.sh: bump VERSION or hashes there — cache
+      # invalidates automatically, no separate key to maintain
+      - name: Restore toolchain assets
+        id: assets
+        uses: actions/cache@v4
+        with:
+          path: public/clang
+          key: clang-wasm-${{ hashFiles('cdn.sh') }}
+
+      - name: Fetch toolchain assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: sh cdn.sh
+
+      - name: Verify entry points
+        run: |
+          test -f public/clang/clang-wasm-toolchain.global.js
+          test -f public/clang/clang-wasm.global.js
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
