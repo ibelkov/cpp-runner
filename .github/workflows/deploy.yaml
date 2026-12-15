@@ -1,30 +1,28 @@
-name: deploy
+name: build
 
 on:
-  push:
-    branches: [main]
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      ref:
+        # SHA коммита, на который сабмодуль закреплён в суперпроекте
+        type: string
+        required: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # по умолчанию checkout возьмёт РЕПОЗИТОРИЙ-ВЫЗЫВАТЕЛЬ (суперпроект),
+          # поэтому явно указываем свой репозиторий и закреплённый SHA
+          repository: ibelkov/cpp-runner
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      # cache key follows cdn.sh: bump VERSION or hashes there — cache
-      # invalidates automatically, no separate key to maintain
       - name: Restore toolchain assets
         id: assets
         uses: actions/cache@v4
@@ -41,17 +39,9 @@ jobs:
           test -f public/clang/clang-wasm-toolchain.global.js
           test -f public/clang/clang-wasm.global.js
 
-      - uses: actions/upload-pages-artifact@v3
+      # результат сборки — артефакт для суперпроекта,
+      # НЕ upload-pages-artifact
+      - uses: actions/upload-artifact@v4
         with:
+          name: run-dist
           path: .
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
-
